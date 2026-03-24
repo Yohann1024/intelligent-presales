@@ -1,18 +1,23 @@
 """
-标书生成 API — 基于模板改写 + 知识库检索
+标书生成 API — 基于模板改写 + 知识库检索 + 历史记录
 """
 import json
 import re
+import time
 from pathlib import Path
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse, FileResponse
 from pydantic import BaseModel
+from typing import Optional
 
-from config import TEMPLATES_DIR, OUTPUT_DIR
+from config import TEMPLATES_DIR, OUTPUT_DIR, STORAGE_DIR
 from services.ai_client import stream_ai_generate
 from services.search_service import search_kb
 
 router = APIRouter()
+
+HISTORY_DIR = STORAGE_DIR / "history"
+HISTORY_DIR.mkdir(parents=True, exist_ok=True)
 
 
 class GenerateRequest(BaseModel):
@@ -29,9 +34,16 @@ class ExportRequest(BaseModel):
     filename: str = "投标文件"
 
 
+class SaveHistoryRequest(BaseModel):
+    tender_name: str
+    template_id: str
+    content: str
+    char_count: int
+
+
 @router.post("/start")
 async def start_generation(req: GenerateRequest):
-    """启动标书生成（流式返回）"""
+    """启动标书生成（流式返回，支持多轮续写）"""
     from config import TENDERS_DIR
 
     # 读取招标文件
@@ -89,7 +101,7 @@ async def start_generation(req: GenerateRequest):
 
 请基于以上模板，严格按照招标文件要求改写生成完整的投标文件。保持模板的篇幅深度，替换项目名称、技术参数等具体信息。"""
 
-    # 流式生成
+    # 流式生成（支持多轮续写）
     return StreamingResponse(
         stream_ai_generate(
             system_prompt=system_prompt,
@@ -97,6 +109,7 @@ async def start_generation(req: GenerateRequest):
             api_key=req.api_key,
             api_url=req.api_url,
             model=req.model,
+            max_rounds=5,
         ),
         media_type="text/event-stream",
     )
@@ -107,10 +120,64 @@ async def export_docx(req: ExportRequest):
     """导出 Word 文档"""
     from services.export_service import markdown_to_docx
 
-    output_path = OUTPUT_DIR / f"{req.filename}.docx"
-    markdown_to_docx(req.content, output_path)
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    # Sanitize filename
+    safe_name = re.sub(r'[^\w\u4e00-\u9fff\-_]', '_', req.filename)
+    output_path = OUTPUT_DIR / f"{safe_name}.docx"
+    try:
+        markdown_to_docx(req.content, output_path)
+    except Exception as e:
+        raise HTTPException(500, f"导出失败: {str(e)}")
     return FileResponse(
         str(output_path),
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        filename=f"{req.filename}.docx",
+        filename=f"{safe_name}.docx",
     )
+
+
+@router.post("/save")
+async def save_history(req: SaveHistoryRequest):
+    """保存生成历史"""
+    record_id = f"{int(time.time() * 1000)}"
+    record = {
+        "id": record_id,
+        "tender_name": req.tender_name,
+        "template_id": req.template_id,
+        "char_count": req.char_count,
+        "page_estimate": max(1, req.char_count // 500),
+        "created_at": time.strftime("%Y-%m-%d %H:%M"),
+    }
+    # Save content
+    (HISTORY_DIR / f"{record_id}.txt").write_text(req.content, encoding="utf-8")
+    # Save metadata
+    history_index = HISTORY_DIR / "index.json"
+    records = []
+    if history_index.exists():
+        records = json.loads(history_index.read_text(encoding="utf-8"))
+    records.insert(0, record)
+    history_index.write_text(json.dumps(records, ensure_ascii=False, indent=2), encoding="utf-8")
+    return record
+
+
+@router.get("/history")
+async def list_history():
+    """获取生成历史列表"""
+    history_index = HISTORY_DIR / "index.json"
+    if not history_index.exists():
+        return []
+    return json.loads(history_index.read_text(encoding="utf-8"))
+
+
+@router.get("/history/{record_id}")
+async def get_history_detail(record_id: str):
+    """获取历史详情（含内容）"""
+    content_path = HISTORY_DIR / f"{record_id}.txt"
+    if not content_path.exists():
+        raise HTTPException(404, "记录不存在")
+    history_index = HISTORY_DIR / "index.json"
+    records = json.loads(history_index.read_text(encoding="utf-8"))
+    meta = next((r for r in records if r["id"] == record_id), {})
+    return {
+        **meta,
+        "content": content_path.read_text(encoding="utf-8"),
+    }

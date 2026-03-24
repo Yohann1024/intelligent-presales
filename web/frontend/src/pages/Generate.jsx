@@ -4,7 +4,7 @@ import { useToast } from '../Toast'
 
 const API = 'http://localhost:8000/api'
 
-function GeneratingOverlay() {
+function GeneratingOverlay({ round }) {
   const words = ['解析招标要求', '匹配模板结构', '检索知识库', '生成投标方案', '撰写技术章节', '完善商务报价']
   const [idx, setIdx] = useState(0)
 
@@ -33,7 +33,9 @@ function GeneratingOverlay() {
         />
       </div>
       <div>
-        <div style={{ fontSize: 14, fontWeight: 500, color: 'var(--accent)' }}>AI 正在生成标书</div>
+        <div style={{ fontSize: 14, fontWeight: 500, color: 'var(--accent)' }}>
+          AI 正在生成标书{round > 1 ? ` (第${round}轮续写)` : ''}
+        </div>
         <AnimatePresence mode="wait">
           <motion.div
             key={idx}
@@ -59,9 +61,12 @@ export default function Generate() {
   const [tenderName, setTenderName] = useState('')
   const [uploading, setUploading] = useState(false)
   const [generating, setGenerating] = useState(false)
+  const [genRound, setGenRound] = useState(1)
   const [output, setOutput] = useState('')
   const [customInstructions, setCustomInstructions] = useState('')
   const [charCount, setCharCount] = useState(0)
+  const [history, setHistory] = useState([])
+  const [showHistory, setShowHistory] = useState(false)
   const outputRef = useRef(null)
   const toast = useToast()
 
@@ -71,6 +76,7 @@ export default function Generate() {
 
   useEffect(() => {
     fetch(`${API}/templates/`).then(r => r.json()).then(setTemplates).catch(() => {})
+    fetch(`${API}/generate/history`).then(r => r.json()).then(setHistory).catch(() => {})
   }, [])
 
   const uploadTender = async (e) => {
@@ -92,6 +98,40 @@ export default function Generate() {
     setUploading(false)
   }
 
+  const saveHistory = async (content) => {
+    try {
+      await fetch(`${API}/generate/save`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tender_name: tenderName,
+          template_id: selectedTemplate,
+          content: content,
+          char_count: content.length,
+        })
+      })
+      // Reload history
+      const res = await fetch(`${API}/generate/history`)
+      setHistory(await res.json())
+    } catch {}
+  }
+
+  const loadHistory = async (id) => {
+    try {
+      const res = await fetch(`${API}/generate/history/${id}`)
+      const data = await res.json()
+      setOutput(data.content)
+      setCharCount(data.char_count)
+      setTenderName(data.tender_name)
+      setStep(4)
+      setShowHistory(false)
+      setGenerating(false)
+      toast.info('已加载历史记录')
+    } catch {
+      toast.error('加载失败')
+    }
+  }
+
   const startGenerate = async () => {
     if (!apiKey) {
       toast.error('请先在设置页面填写 AI API Key')
@@ -100,6 +140,7 @@ export default function Generate() {
     setGenerating(true)
     setOutput('')
     setCharCount(0)
+    setGenRound(1)
     setStep(4)
 
     try {
@@ -139,6 +180,12 @@ export default function Generate() {
                   outputRef.current.scrollTop = outputRef.current.scrollHeight
                 }
               }
+              if (parsed.status) {
+                // Multi-round continuation status
+                const match = parsed.status.match(/第(\d+)轮/)
+                if (match) setGenRound(parseInt(match[1]))
+                toast.info(parsed.status)
+              }
               if (parsed.error) {
                 toast.error(parsed.error)
               }
@@ -146,7 +193,13 @@ export default function Generate() {
           }
         }
       }
-      toast.success(`标书生成完成: ${fullText.length.toLocaleString()} 字`)
+
+      // Auto-save history
+      if (fullText.length > 100) {
+        await saveHistory(fullText)
+      }
+
+      toast.success(`标书生成完成: ${fullText.length.toLocaleString()} 字, 约 ${Math.ceil(fullText.length / 500)} 页`)
     } catch (err) {
       toast.error('生成失败: ' + err.message)
     }
@@ -160,6 +213,11 @@ export default function Generate() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ content: output, filename: tenderName.replace(/\.[^.]+$/, '') + '_投标文件' })
       })
+      if (!res.ok) {
+        const err = await res.json()
+        toast.error('导出失败: ' + (err.detail || '未知错误'))
+        return
+      }
       const blob = await res.blob()
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
@@ -169,7 +227,7 @@ export default function Generate() {
       URL.revokeObjectURL(url)
       toast.success('Word 文件已下载')
     } catch {
-      toast.error('导出失败')
+      toast.error('导出失败，请检查后端服务')
     }
   }
 
@@ -177,11 +235,54 @@ export default function Generate() {
 
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-      <div className="page-header">
-        <h1 className="page-title">生成标书</h1>
-        <p className="page-subtitle">上传招标文件 → 选择模板 → AI 改写生成 → 导出 Word</p>
+      <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+        <div>
+          <h1 className="page-title">生成标书</h1>
+          <p className="page-subtitle">上传招标文件 → 选择模板 → AI 改写生成 → 导出 Word</p>
+        </div>
+        <button className="btn btn-secondary" onClick={() => setShowHistory(!showHistory)} style={{ flexShrink: 0 }}>
+          {showHistory ? '返回生成' : `历史记录 (${history.length})`}
+        </button>
       </div>
 
+      {/* 历史记录面板 */}
+      <AnimatePresence>
+      {showHistory && (
+        <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }}>
+          {history.length === 0 ? (
+            <div className="empty-state">
+              <div className="empty-text">暂无生成记录</div>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {history.map((h, i) => (
+                <motion.div key={h.id} className="card" style={{ cursor: 'pointer', padding: 16 }}
+                  initial={{ opacity: 0, x: -15 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  transition={{ delay: i * 0.06 }}
+                  onClick={() => loadHistory(h.id)}
+                  whileHover={{ scale: 1.005 }}
+                >
+                  <div className="flex-between">
+                    <div>
+                      <div style={{ fontWeight: 500, marginBottom: 4 }}>{h.tender_name}</div>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{h.created_at}</div>
+                    </div>
+                    <div className="flex-gap">
+                      <span className="tag tag-blue">~{h.page_estimate} 页</span>
+                      <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{h.char_count?.toLocaleString()} 字</span>
+                    </div>
+                  </div>
+                </motion.div>
+              ))}
+            </div>
+          )}
+        </motion.div>
+      )}
+      </AnimatePresence>
+
+      {!showHistory && (
+        <>
       {/* 步骤指示器 */}
       <div style={{ display: 'flex', gap: 0, marginBottom: 32 }}>
         {stepLabels.map((label, i) => (
@@ -207,9 +308,9 @@ export default function Generate() {
       </div>
 
       <AnimatePresence mode="wait">
-      {/* 步骤1: 上传 */}
+      {/* Step 1 */}
       {step === 1 && (
-        <motion.div key="step1" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -20 }}>
+        <motion.div key="s1" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -20 }}>
           <label className="dropzone" style={{ display: 'block' }}>
             <input type="file" accept=".pdf,.docx" onChange={uploadTender} style={{ display: 'none' }} />
             <div className="dropzone-icon"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" style={{opacity:0.5}}><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z M14 2v6h6 M12 18v-6 M9 15l3-3 3 3" /></svg></div>
@@ -219,9 +320,9 @@ export default function Generate() {
         </motion.div>
       )}
 
-      {/* 步骤2: 选模板 */}
+      {/* Step 2 */}
       {step === 2 && (
-        <motion.div key="step2" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -20 }}>
+        <motion.div key="s2" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -20 }}>
           <div className="card mb-24">
             <div style={{ fontSize: 13, color: 'var(--success)', marginBottom: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6L9 17l-5-5" /></svg>
@@ -268,9 +369,9 @@ export default function Generate() {
         </motion.div>
       )}
 
-      {/* 步骤3: 配置 */}
+      {/* Step 3 */}
       {step === 3 && (
-        <motion.div key="step3" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -20 }}>
+        <motion.div key="s3" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -20 }}>
           <div className="card mb-24">
             <h3 style={{ fontSize: 16, fontWeight: 600, marginBottom: 16 }}>补充说明（可选）</h3>
             <textarea
@@ -288,10 +389,10 @@ export default function Generate() {
         </motion.div>
       )}
 
-      {/* 步骤4: 生成结果 */}
+      {/* Step 4 */}
       {step === 4 && (
-        <motion.div key="step4" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -20 }}>
-          {generating && <GeneratingOverlay />}
+        <motion.div key="s4" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -20 }}>
+          {generating && <GeneratingOverlay round={genRound} />}
 
           {!generating && output && (
             <motion.div className="flex-between mb-16" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
@@ -317,6 +418,8 @@ export default function Generate() {
         </motion.div>
       )}
       </AnimatePresence>
+        </>
+      )}
     </motion.div>
   )
 }
