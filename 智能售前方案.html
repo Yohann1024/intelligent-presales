@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>智能售前系统 — 技术方案</title>
+<script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+<script>mermaid.initialize({startOnLoad: true, theme: 'default'});</script>
+<style>
+  body {
+    font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    max-width: 900px;
+    margin: 0 auto;
+    padding: 40px 30px;
+    color: #1a1a1a;
+    line-height: 1.8;
+    font-size: 15px;
+  }
+  h1 { font-size: 28px; border-bottom: 3px solid #2563eb; padding-bottom: 10px; color: #1e3a5f; }
+  h2 { font-size: 22px; color: #2563eb; margin-top: 35px; border-bottom: 1px solid #e5e7eb; padding-bottom: 6px; }
+  h3 { font-size: 18px; color: #374151; }
+  h4 { font-size: 16px; color: #4b5563; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 16px 0;
+    font-size: 14px;
+  }
+  th {
+    background: #2563eb;
+    color: white;
+    padding: 10px 14px;
+    text-align: left;
+    font-weight: 600;
+  }
+  td {
+    padding: 9px 14px;
+    border-bottom: 1px solid #e5e7eb;
+  }
+  tr:nth-child(even) { background: #f8fafc; }
+  tr:hover { background: #eff6ff; }
+  code {
+    background: #f1f5f9;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-size: 13px;
+    color: #e11d48;
+  }
+  pre {
+    background: #1e293b;
+    color: #e2e8f0;
+    padding: 16px;
+    border-radius: 8px;
+    overflow-x: auto;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  pre code {
+    background: none;
+    color: inherit;
+    padding: 0;
+  }
+  blockquote {
+    border-left: 4px solid #2563eb;
+    margin: 16px 0;
+    padding: 12px 20px;
+    background: #eff6ff;
+    border-radius: 0 8px 8px 0;
+  }
+  blockquote.warning {
+    border-left-color: #f59e0b;
+    background: #fffbeb;
+  }
+  blockquote.important {
+    border-left-color: #7c3aed;
+    background: #f5f3ff;
+  }
+  blockquote.caution {
+    border-left-color: #ef4444;
+    background: #fef2f2;
+  }
+  blockquote.tip {
+    border-left-color: #10b981;
+    background: #ecfdf5;
+  }
+  hr { border: none; border-top: 1px solid #e5e7eb; margin: 30px 0; }
+  .mermaid { text-align: center; margin: 20px 0; }
+  ul, ol { padding-left: 24px; }
+  li { margin: 4px 0; }
+  strong { color: #1e3a5f; }
+
+  @media print {
+    body { padding: 20px; font-size: 12px; }
+    h1 { font-size: 22px; }
+    h2 { font-size: 18px; page-break-before: auto; }
+    table { font-size: 11px; }
+    pre { font-size: 11px; }
+    .mermaid { page-break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<h1>智能售前系统 — 技术方案</h1>
+<blockquote class="important">本项目涉及 <strong>政府及军队</strong> 招投标业务，所有模型选型、云服务及数据存储均 <strong>必须采用国产自主可控方案</strong>，确保合规与数据安全。</blockquote>
+<h2>一、项目概述</h2>
+<h3>目标</h3>
+<p>构建一套 <strong>智能售前辅助系统</strong>，实现以下核心工作流：</p>
+<div class="mermaid">
+graph LRchr(10)    A[用户提供招标文件] --> B[智能体识别 & 解析招标要求]chr(10)    B --> C[检索知识库：历史投标文件]chr(10)    C --> D[生成定制化投标内容]chr(10)    D --> E[结构化输出标书草稿]
+</div>
+<h3>知识库内容</h3>
+<p>系统需要接入的历史标书资料格式：</p>
+<table><thead><tr><th>类型</th><th>处理方式</th></tr></thead><tbody><tr><td>Word 文档 (.docx)</td><td>结构化解析，保留章节层级</td></tr><tr><td>PDF 文件</td><td>OCR + 文本抽取双通道</td></tr><tr><td>图片（扫描件）</td><td>OCR 文字识别 → 结构化存储</td></tr></tbody></table>
+<hr>
+<h2>二、数据清洗管线（两方案共用）</h2>
+<p>无论云端还是本地方案，都必须先对历史标书做预处理：</p>
+<div class="mermaid">
+graph TDchr(10)    A[原始文件] --> B{文件类型判断}chr(10)    B -->|.docx| C[结构化解析]chr(10)    B -->|.pdf| D[文本提取 / 扫描件 OCR]chr(10)    B -->|图片| E[OCR 识别]chr(10)    C --> F[结构化文本]chr(10)    D --> Fchr(10)    E --> Fchr(10)    F --> G[智能分段 & 自动打标签]chr(10)    G --> H[向量化]chr(10)    H --> I[写入向量数据库]
+</div>
+<p>每段内容清洗后附加元数据，便于精确检索：</p>
+<pre><code>{
+  "source_file": "XX项目投标书.docx",
+  "section": "技术方案 &gt; 系统架构",
+  "tags": ["架构设计", "微服务", "高可用"],
+  "project_type": "政务信息化",
+  "bid_date": "2024-06",
+  "word_count": 1520
+}</code></pre>
+<hr>
+<h2>三、方案一：云端方案</h2>
+<h3>架构图</h3>
+<div class="mermaid">
+graph TBchr(10)    subgraph "用户端"chr(10)        A[智能编码助手]chr(10)        B[智能售前模块]chr(10)    endchr(10)    subgraph "国产云端服务"chr(10)        C[大语言模型 API<br/>通义千问-Max / DeepSeek-V3]chr(10)        D[向量化服务<br/>dashscope Embedding]chr(10)        E[向量数据库<br/>Milvus Cloud / 腾讯云 VectorDB]chr(10)        F[对象存储<br/>阿里云 OSS]chr(10)    endchr(10)    A --> Bchr(10)    B --> Cchr(10)    B --> Dchr(10)    B --> Echr(10)    D --> Echr(10)    F --> E
+</div>
+<h3>技术选型（全国产栈）</h3>
+<table><thead><tr><th>组件</th><th>推荐选项</th><th>说明</th></tr></thead><tbody><tr><td><strong>大语言模型</strong></td><td>通义千问-Max / DeepSeek-V3 / 智谱 GLM-4</td><td>国产大模型，中文能力一流</td></tr><tr><td><strong>向量化服务</strong></td><td>dashscope text-embedding-v3 / bge-m3（智源）</td><td>国产 Embedding，中文语义理解强</td></tr><tr><td><strong>向量数据库</strong></td><td>Milvus Cloud (Zilliz) / 腾讯云向量数据库</td><td>国产托管式，免运维</td></tr><tr><td><strong>文件存储</strong></td><td>阿里云 OSS / 华为云 OBS</td><td>国产对象存储</td></tr><tr><td><strong>OCR</strong></td><td>百度 OCR / 腾讯云 OCR</td><td>国产 OCR，中文识别精度高</td></tr></tbody></table>
+<h3>工作流程</h3>
+<pre><code>1. 数据准备阶段（一次性）
+   ├── 批量清洗历史标书 → 结构化文本
+   ├── 向量化处理 → 生成语义向量
+   └── 存入向量数据库
+
+2. 使用阶段（每次投标）
+   ├── 用户提供招标文件 → 系统自动解析关键需求
+   ├── 需求向量化 → 检索知识库匹配历史内容
+   ├── 组装上下文：招标要求 + 匹配内容 + 模板
+   └── AI 生成 → 输出结构化标书草稿</code></pre>
+<h3>成本预估</h3>
+<blockquote class="note">以下价格基于 2026 年 3 月市场价格，按照 <strong>知识库 500 份标书、每份约 50 页</strong> 的规模估算。</blockquote>
+<h4>项目费用</h4>
+<table><thead><tr><th>项目</th><th>费用</th></tr></thead><tbody><tr><td>系统开发与交付（含数据清洗管线、知识库搭建、AI 调优、测试交付）</td><td><strong>¥15,000</strong></td></tr><tr><td>数据入库处理（OCR + 向量化，一次性）</td><td><strong>~¥800</strong></td></tr></tbody></table>
+<h4>月度运营成本</h4>
+<table><thead><tr><th>项目</th><th>合计/月</th></tr></thead><tbody><tr><td>大模型 API 调用</td><td>¥800 - 1,600</td></tr><tr><td>向量化 & 检索服务</td><td>¥250 - 450</td></tr><tr><td>对象存储</td><td>¥1.2</td></tr><tr><td><strong>月合计</strong></td><td><strong>¥1,100 - 2,100</strong></td></tr></tbody></table>
+<h3>优势 & 劣势</h3>
+<table><thead><tr><th>✅ 优势</th><th>❌ 劣势</th></tr></thead><tbody><tr><td>无需本地 GPU，任意设备可用</td><td>数据上传到云端，需确认等保合规</td></tr><tr><td>国产大模型中文能力强，合规无忧</td><td>按量付费，高频使用成本上升</td></tr><tr><td>维护简单，自动扩缩容</td><td>依赖网络，离线不可用</td></tr><tr><td>可多人协作使用</td><td>涉密项目仍需评估云端安全等级</td></tr></tbody></table>
+<hr>
+<h2>四、方案二：纯本地化方案</h2>
+<h3>架构图</h3>
+<div class="mermaid">
+graph TBchr(10)    subgraph "本地工作站"chr(10)        A[智能编码助手]chr(10)        B[智能售前模块]chr(10)        C[本地大语言模型<br/>Qwen2.5-72B / DeepSeek-V3]chr(10)        D[本地向量化模型<br/>bge-m3 / gte-Qwen2]chr(10)        E[本地向量数据库<br/>ChromaDB / Milvus Lite]chr(10)        F[本地文件系统]chr(10)        G[本地推理引擎]chr(10)    endchr(10)    A --> Bchr(10)    B --> Gchr(10)    G --> Cchr(10)    B --> Dchr(10)    B --> Echr(10)    D --> Echr(10)    F --> E
+</div>
+<h3>技术选型（全国产 + 开源栈）</h3>
+<table><thead><tr><th>组件</th><th>推荐选项</th><th>硬件要求</th></tr></thead><tbody><tr><td><strong>大语言模型</strong></td><td>Qwen2.5-32B / DeepSeek-R1-32B</td><td>需 24GB+ 显存</td></tr><tr><td><strong>向量化模型</strong></td><td>bge-m3（智源）/ gte-Qwen2-1.5B</td><td>CPU 可运行，GPU 加速更优</td></tr><tr><td><strong>向量数据库</strong></td><td>ChromaDB / Milvus Lite</td><td>轻量级，无外部依赖</td></tr><tr><td><strong>OCR</strong></td><td>PaddleOCR（百度开源）</td><td>本地离线，中文识别优秀</td></tr></tbody></table>
+<h3>推荐硬件配置</h3>
+<blockquote class="important">要达到与云端 API 相当的推理速度，需要 H100/H200 级别 GPU。消费级显卡（RTX 4090）可以运行但速度明显慢于云端。</blockquote>
+<table><thead><tr><th>组件</th><th>基础配置（可用但较慢）</th><th>推荐配置（接近云端速度）</th></tr></thead><tbody><tr><td><strong>GPU</strong></td><td>RTX 4090 24GB</td><td>NVIDIA H100 80GB / H200 141GB</td></tr><tr><td><strong>CPU</strong></td><td>i7-13700K</td><td>Xeon w7-2495X / EPYC 9454</td></tr><tr><td><strong>内存</strong></td><td>64 GB DDR5</td><td>256 GB DDR5 ECC</td></tr><tr><td><strong>存储</strong></td><td>1 TB NVMe SSD</td><td>2 TB NVMe SSD</td></tr><tr><td><strong>操作系统</strong></td><td>Ubuntu 22.04 LTS</td><td>Ubuntu 22.04 LTS</td></tr></tbody></table>
+<h3>工作流程</h3>
+<pre><code>1. 环境部署（一次性）
+   ├── 部署本地推理引擎 + 拉取国产模型
+   ├── 部署本地向量数据库
+   └── 配置本地 OCR 服务
+
+2. 数据准备（一次性）
+   ├── 本地批量清洗历史标书
+   ├── 本地向量化处理
+   └── 写入本地向量数据库
+
+3. 使用阶段（每次投标）
+   ├── 系统解析招标文件
+   ├── 本地向量化 → 检索知识库
+   ├── 组装上下文 → 调用本地大模型生成
+   └── 输出标书草稿</code></pre>
+<h3>成本预估</h3>
+<h4>一次性硬件投入</h4>
+<table><thead><tr><th>配置档位</th><th>硬件清单</th><th>参考价格</th><th>推理速度</th></tr></thead><tbody><tr><td><strong>基础型</strong> (RTX 4090)</td><td>i7 + 64GB + RTX 4090 + 1TB SSD</td><td>¥25,000 - 30,000</td><td>云端 API 的 30%-50%</td></tr><tr><td><strong>专业型</strong> (H100 80GB)</td><td>Xeon + 256GB + H100 + 2TB SSD</td><td>¥250,000 - 300,000</td><td>接近云端速度</td></tr><tr><td><strong>旗舰型</strong> (H200 141GB)</td><td>EPYC + 256GB + H200 + 2TB SSD</td><td>¥350,000 - 400,000</td><td>达到/超越云端速度</td></tr></tbody></table>
+<blockquote class="note">如果已有满足配置要求的服务器，此部分费用为 ¥0。基础型方案可降低硬件投入，但生成速度会明显慢于云端 API。</blockquote>
+<h4>项目费用</h4>
+<table><thead><tr><th>项目</th><th>费用</th></tr></thead><tbody><tr><td>系统开发与交付（含数据清洗、本地环境部署、AI 调优、测试交付）</td><td><strong>¥21,000</strong></td></tr></tbody></table>
+<h4>月度运营成本</h4>
+<table><thead><tr><th>项目</th><th>费用/月</th></tr></thead><tbody><tr><td>电费（工作站运行）</td><td>¥200 - 400</td></tr><tr><td>软件许可</td><td>¥0（全开源栈）</td></tr><tr><td>API 费用</td><td>¥0</td></tr><tr><td><strong>月合计</strong></td><td><strong>¥200 - 400</strong></td></tr></tbody></table>
+<h3>优势 & 劣势</h3>
+<table><thead><tr><th>✅ 优势</th><th>❌ 劣势</th></tr></thead><tbody><tr><td>数据完全不出本地，安全合规</td><td>需要高端 GPU 硬件投入</td></tr><tr><td>无持续 API 费用，长期成本低</td><td>本地模型能力有上限</td></tr><tr><td>离线可用，无网络依赖</td><td>仅限单人使用</td></tr><tr><td>完全自主可控</td><td>需要一定运维能力</td></tr></tbody></table>
+<hr>
+<h2>五、方案对比总结</h2>
+<table><thead><tr><th>维度</th><th>☁️ 云端方案</th><th>🖥️ 本地方案</th></tr></thead><tbody><tr><td><strong>合规性</strong></td><td>✅ 国产云（需确认等保级别）</td><td>✅ 数据不出本地，最高合规</td></tr><tr><td><strong>数据安全</strong></td><td>⚠️ 中（数据上国产云）</td><td>✅ 高（数据不出本地）</td></tr><tr><td><strong>模型能力</strong></td><td>✅ 强（通义千问-Max / DeepSeek-V3）</td><td>⚠️ 中（Qwen2.5-32B 级）</td></tr><tr><td><strong>部署难度</strong></td><td>✅ 简单</td><td>⚠️ 中等</td></tr><tr><td><strong>初始投入</strong></td><td>¥15,800</td><td>¥21,000 + 硬件（¥25,000 - 400,000）</td></tr><tr><td><strong>月度成本</strong></td><td>¥1,100 - 2,100</td><td>¥200 - 400</td></tr><tr><td><strong>1 年总成本（含硬件）</strong></td><td>¥29,000 - 41,000</td><td>¥48,000 - 426,000</td></tr><tr><td><strong>2 年总成本（含硬件）</strong></td><td>¥42,000 - 66,000</td><td>¥50,000 - 431,000</td></tr><tr><td><strong>多人协作</strong></td><td>✅ 支持</td><td>❌ 单人</td></tr><tr><td><strong>离线使用</strong></td><td>❌ 不支持</td><td>✅ 支持</td></tr><tr><td><strong>扩展性</strong></td><td>✅ 弹性扩展</td><td>⚠️ 受限于硬件</td></tr><tr><td><strong>生成速度</strong></td><td>✅ 快（云端算力）</td><td>⚠️ 中等（受 GPU 限制）</td></tr><tr><td><strong>涉密项目适用</strong></td><td>⚠️ 需评估云端安全等级</td><td>✅ 完全适用</td></tr></tbody></table>
+<hr>
+<h2>六、推荐建议</h2>
+<h3>适合选择云端方案的场景</h3>
+<ul><li>投标频率高（每月 >5 次）</li><li>团队多人协作需求</li><li>项目为非涉密政务项目，等保合规即可</li><li>希望快速上线、低运维</li></ul>
+<h3>适合选择本地方案的场景</h3>
+<ul><li>招标内容涉及 <strong>军队、涉密、涉敏</strong> 信息</li><li>已有高性能 GPU 工作站</li><li>使用频率稳定但不追求极致速度</li><li>对数据主权有最高要求</li></ul>
+<h3>混合方案（可选）</h3>
+<blockquote class="tip">也可考虑 <strong>混合架构</strong>：数据清洗和向量存储在本地，仅在生成环节调用国产云端大模型 API（通义千问/DeepSeek）。这样既保障了原始标书数据不出本地，又能利用云端大模型的强大生成能力。月度成本约 ¥800 - 1,500。</blockquote>
+<hr>
+<p><em>方案编制日期：2026 年 3 月 24 日</em></p>
+</body>
+</html>
